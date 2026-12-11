@@ -7,9 +7,9 @@ Alcance (lo que baja los pendientes DOC de "INDICADORES REG CC - ACC CC"):
   - Hoja ACCIONES CC, columna "SIN ESPACIOS" = DOC
   - STATUS DE ACCIONES = ABIERTO VENCIDO o ABIERTO EN PLAZO
   - PLANTA EN GESTION = P1 o P2
-  - Descripción de la acción sobre: Listas de materiales (LM / LMat / lista de acondicionado),
-    Hojas de ruta (HR / receta SAP), Versiones de fabricación (VF / VFab) o RMD
-    (registro de manufactura).
+  - Todas las acciones DOC abiertas; tipo_doc las clasifica según la descripción en
+    Listas de materiales (LM / LMat / lista de acondicionado), Hojas de ruta (HR / receta SAP),
+    Versiones de fabricación (VF / VFab), RMD (registro de manufactura) u Otro.
   - Se cruza con la hoja REGISTRO CC por código de CC para traer la sección donde aplica
     el cambio y el estado del CC.
 
@@ -19,7 +19,7 @@ Uso:
 Salida (carpeta "datos/" por defecto, ignorada por git porque contiene información interna):
   - levantar_bd.sql             esquema (supabase/setup.sql) + carga de las acciones, para pegar
                                 una sola vez en Supabase → SQL Editor
-  - DOC_pendientes_P1_P2.xlsx   reporte: resumen, acciones en alcance y DOC abiertas fuera de alcance
+  - DOC_pendientes_P1_P2.xlsx   reporte: resumen frente al indicador y lista de acciones
 """
 import datetime as dt
 import os
@@ -41,7 +41,8 @@ CATS = {
     "VF": r"VERSION(ES)? DE (FABRICACION|PRODUCCION)|\bVFAB|\bVFS?\b",
     "RMD": r"REGISTRO[S]? (MAESTRO[S]? )?DE MANUFACTURA|\bRMDS?\b|BATCH RECORD",
 }
-NOMBRE_CAT = {"LM": "Lista de materiales", "HR": "Hoja de ruta", "VF": "Versión de fabricación", "RMD": "RMD"}
+NOMBRE_CAT = {"LM": "Lista de materiales", "HR": "Hoja de ruta", "VF": "Versión de fabricación", "RMD": "RMD",
+              "Otro": "Otro (planos, SMF, códigos, TCME, etc.)"}
 
 # Columnas (0-based) de cada hoja, según la fila de encabezados del Excel
 A_PLANTA, A_PGEST, A_COD, A_NUM, A_DESC, A_RESP, A_AREA, A_SINESP = 1, 2, 3, 4, 5, 6, 7, 8
@@ -133,7 +134,7 @@ def build(acc, reg):
             "status_acciones": status,
             "status": clean(rg[R_ESTADO]) if rg else "",   # estado del CC en REGISTRO CC
             "comentario": clean(r[A_OBS]),
-            "tipo_doc": " + ".join(cats),
+            "tipo_doc": " + ".join(cats) or "Otro",
             "analista": clean(r[A_ANALISTA]),
             "planta": 1 if pg == "P1" else 2,
             "planta_gestion": pg,
@@ -142,7 +143,7 @@ def build(acc, reg):
             "prioridad": clean(rg[R_PRIORIDAD]) if rg else "",
             "cc_encontrado": bool(rg),
         }
-        (en_alcance if cats else fuera).append(item)
+        en_alcance.append(item)   # todas las DOC abiertas; tipo_doc solo clasifica
 
     # (código, acción) es la clave única de cc_acciones: si se repite, se conserva la primera fila
     seen, uniq, dups = set(), [], []
@@ -179,7 +180,7 @@ def comentario_sql(it):
 def write_sql(items, setup_sql, out):
     lines = [setup_sql.rstrip(), "",
              "-- =============================================================",
-             f"--  Carga: acciones DOC abiertas (LM, HR, VF, RMD) de P1 y P2 — {len(items)} filas",
+             f"--  Carga: todas las acciones DOC abiertas (vencidas y en plazo) de P1 y P2 — {len(items)} filas",
              f"--  Generado el {dt.date.today().isoformat()} con scripts/generar_doc_pendientes.py",
              "--  Se puede volver a ejecutar: actualiza los datos del Excel sin tocar imágenes ni lo editado",
              "--  en la app (anexo, texto, evidencia cargada).",
@@ -231,14 +232,14 @@ def write_report(items, fuera, dups, src, out):
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Resumen"
-    ws.append(["PENDIENTES DOC — LISTAS DE MATERIALES, HOJAS DE RUTA, VERSIONES DE FABRICACIÓN Y RMD (P1 y P2)"])
+    ws.append(["PENDIENTES DOC ABIERTOS (VENCIDOS Y EN PLAZO) — P1 y P2"])
     ws["A1"].font = Font(bold=True, size=13)
     ws.append([f"Fuente: {os.path.basename(src)} · hojas ACCIONES CC y REGISTRO CC · generado {fmt(hoy)}"])
     ws.append([])
 
     total_doc = Counter((it["planta_gestion"], it["status_acciones"]) for it in items + fuera)
     alc = Counter((it["planta_gestion"], it["status_acciones"]) for it in items)
-    ws.append(["Planta", "Status", "DOC abiertas (indicador)", "En alcance (LM/HR/VF/RMD)", "Otras DOC (fuera de alcance)", "% que baja el indicador"])
+    ws.append(["Planta", "Status", "DOC abiertas (indicador)", "Cargadas en la app", "No cargadas", "% cubierto"])
     for c in ws[ws.max_row]:
         c.font = Font(bold=True, color="FFFFFF"); c.fill = HEAD
     for pg in ("P1", "P2"):
@@ -256,7 +257,7 @@ def write_report(items, fuera, dups, src, out):
     ws.append(["Tipo de documento", "P1 vencido", "P1 en plazo", "P2 vencido", "P2 en plazo", "Total"])
     for c in ws[ws.max_row]:
         c.font = Font(bold=True, color="FFFFFF"); c.fill = HEAD
-    for k in CATS:
+    for k in [*CATS, "Otro"]:
         sub = [it for it in items if k in it["tipo_doc"].split(" + ")]
         cc = Counter((it["planta_gestion"], it["status_acciones"]) for it in sub)
         ws.append([NOMBRE_CAT[k], cc[("P1", ABIERTOS[0])], cc[("P1", ABIERTOS[1])],
@@ -276,7 +277,7 @@ def write_report(items, fuera, dups, src, out):
     ws.append([])
     notas = [
         "Criterio: ACCIONES CC con «SIN ESPACIOS» = DOC, STATUS DE ACCIONES abierto (vencido o en plazo) y PLANTA EN GESTIÓN P1/P2.",
-        "Tipo según la descripción: LM (lista de materiales, LMat, lista de acondicionado), HR (hoja de ruta o receta SAP), VF (versión de fabricación, VFab), RMD (registro de manufactura).",
+        "Tipo según la descripción: LM (lista de materiales, LMat, lista de acondicionado), HR (hoja de ruta o receta SAP), VF (versión de fabricación, VFab), RMD (registro de manufactura); el resto, Otro.",
         "Sección y estado del CC se toman de REGISTRO CC (cruce por código del CC; las adendas se cruzan con su código base si no tienen fila propia).",
         "El status vencido/en plazo es el que trae el Excel (calculado al guardarlo).",
     ]
@@ -305,11 +306,14 @@ def write_report(items, fuera, dups, src, out):
     hdr = ["Planta", "Status", "Tipo doc.", "Código CC", "N° acción", "Descripción de la acción", "Responsable",
            "Analista", "Fecha", "Nueva fecha", "Días de atraso", "Sección (REG CC)", "Estado CC", "Prioridad", "Observación"]
     wid = [7, 17, 13, 20, 8, 70, 18, 14, 11, 11, 9, 14, 13, 10, 40]
-    ws2 = wb.create_sheet("Acciones en alcance")
+    ws2 = wb.create_sheet("Acciones DOC abiertas")
     sheet_table(ws2, hdr, rows_of(items), wid)
     for row in ws2.iter_rows(min_row=2, max_row=ws2.max_row):
         row[1].fill = VENC if row[1].value == ABIERTOS[0] else PLAZO
 
+    if not fuera:
+        wb.save(out)
+        return
     ws3 = wb.create_sheet("Otras DOC abiertas")
     ws3.append(["Acciones DOC abiertas que NO son LM / HR / VF / RMD (planos, SMF, códigos de material, tablas TCME, etc.). No se cargaron en la app."])
     ws3["A1"].font = Font(italic=True)

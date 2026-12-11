@@ -242,8 +242,7 @@ document.addEventListener('mousedown', e => { if (pop && !pop.contains(e.target)
 document.addEventListener('keydown', e => { if (e.key==='Escape'){ if (pop) closePop(); else if (!$('#editor').hidden) Editor.close(); else if (!$('#drawer').hidden) closeDrawer(); } });
 
 /* ---------- Importación del Registro de CC completo (hojas ACCIONES CC + REGISTRO CC) ----------
-   Carga solo las acciones DOC abiertas (vencidas o en plazo) de P1 y P2 sobre listas de materiales,
-   hojas de ruta, versiones de fabricación y RMD. Mismo criterio que scripts/generar_doc_pendientes.py. */
+   Carga todas las acciones DOC abiertas (vencidas o en plazo) de P1 y P2. Tipo doc.: LM, HR, VF, RMD u Otro. Mismo criterio que scripts/generar_doc_pendientes.py. */
 const DOC_CATS = {
   LM:  /LISTAS? DE (MATERIAL|ACONDICIONADO|ENVASE|FABRICACION)|\bLMAT|\bLMS?\b|\bBOM\b/,
   HR:  /HOJAS? DE RUTA|\bHRS?\b|\bRECETA/,
@@ -285,8 +284,7 @@ function parseRegistroCC(wb){
     if (!x[c.cod] || clean(x[c.sinesp])!=='DOC') continue;
     const status = clean(x[c.status]).toUpperCase(), pg = clean(x[c.pg]).toUpperCase();
     if (!DOC_ABIERTOS.includes(status) || !['P1','P2'].includes(pg)) continue;
-    const tipo = tipoDoc(x[c.desc]);
-    if (!tipo) continue;
+    const tipo = tipoDoc(x[c.desc]) || 'Otro';
     const rg = byKey.get(norm(x[c.cod])) || byBase.get(ccBase(x[c.cod]));
     const f0 = iso(x[c.fecha]), f1 = iso(x[c.nueva]);
     const obs = [clean(x[c.obs]), f0 && f1 ? `Fecha original ${dmy(f0)}, reprogramada al ${dmy(f1)}` : ''].filter(Boolean).join(' · ');
