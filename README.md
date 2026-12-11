@@ -16,6 +16,13 @@ App web estática (Vercel) con Supabase como base de datos y almacenamiento de i
 3. **Vercel**: sube esta carpeta a un repositorio de GitHub e impórtalo en Vercel (Framework preset: *Other*, sin build command, output = raíz). También sirve `npx vercel` desde la carpeta.
 4. Abre la app → **Importar Excel de CC** → elige el Excel de pendientes.
 
+## Cargar los pendientes DOC desde el Registro de CC completo
+El Excel "REGISTRO DE CONTROLES DE CAMBIO P1-P2" (hojas ACCIONES CC y REGISTRO CC) no se importa con el botón: se usa el script.
+1. `python3 scripts/generar_doc_pendientes.py "<ruta>/REGISTRO_DE_CONTROLES_DE_CAMBIO_P1-P2.xlsx"`
+2. Genera en `datos/` (carpeta ignorada por git: contiene información interna):
+   - `levantar_bd.sql`: esquema + acciones DOC abiertas (vencidas y en plazo) de P1 y P2 sobre listas de materiales, hojas de ruta, versiones de fabricación y RMD, con la sección y el estado del CC tomados de REGISTRO CC. Pégalo en Supabase → SQL Editor → Run. Se puede volver a ejecutar: actualiza los datos sin borrar imágenes ni lo editado en la app.
+   - `DOC_pendientes_P1_P2.xlsx`: resumen frente al indicador DOC, lista de acciones y DOC abiertas que quedan fuera de alcance.
+
 ## Seguridad
 Las políticas permiten leer/escribir con la anon key: cualquiera que tenga el link puede usar la app. Para uso interno conviene activar **Vercel → Settings → Deployment Protection** (contraseña o solo miembros del equipo) o agregar login con Supabase Auth y cambiar las políticas a `authenticated`.
 

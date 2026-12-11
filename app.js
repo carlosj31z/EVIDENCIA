@@ -90,6 +90,8 @@ const COLS = [
   {k:'descripcion', t:'Descripción de la acción', cls:'c-desc'},
   {k:'responsable', t:'Responsable'},
   {k:'area', t:'Área'},
+  {k:'planta', t:'Planta', get:a=>'P'+(+a.planta||2), cls:'mono'},
+  {k:'tipo_doc', t:'Tipo doc.'},
   {k:'fecha', t:'Fecha', get:a=>fmtDate(a.fecha), sortv:a=>a.fecha||'', cls:'mono'},
   {k:'status_acciones', t:'Status de acciones', pill:true},
   {k:'status', t:'Status', pill:true},
