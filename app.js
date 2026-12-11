@@ -27,6 +27,7 @@ const BUCKET = CFG.BUCKET || 'evidencias';
 const sb = (CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase) ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY) : null;
 const blobCache = new Map(); // path -> Blob
 const DATA_COLS = ['codigo_cc','num_accion','descripcion','responsable','area','fecha','status_acciones','status','comentario','fecha_evidencia_ssuit'];
+const EXTRA_COLS = ['tipo_doc','analista'];
 
 const Cloud = {
   async loadAll(){
@@ -90,6 +91,8 @@ const COLS = [
   {k:'descripcion', t:'Descripción de la acción', cls:'c-desc'},
   {k:'responsable', t:'Responsable'},
   {k:'area', t:'Área'},
+  {k:'planta', t:'Planta', get:a=>'P'+(+a.planta||2), cls:'mono'},
+  {k:'tipo_doc', t:'Tipo doc.'},
   {k:'fecha', t:'Fecha', get:a=>fmtDate(a.fecha), sortv:a=>a.fecha||'', cls:'mono'},
   {k:'status_acciones', t:'Status de acciones', pill:true},
   {k:'status', t:'Status', pill:true},
@@ -238,9 +241,69 @@ function openFilter(colKey, btn){
 document.addEventListener('mousedown', e => { if (pop && !pop.contains(e.target) && !e.target.closest('.fbtn')) closePop(); });
 document.addEventListener('keydown', e => { if (e.key==='Escape'){ if (pop) closePop(); else if (!$('#editor').hidden) Editor.close(); else if (!$('#drawer').hidden) closeDrawer(); } });
 
+/* ---------- Importación del Registro de CC completo (hojas ACCIONES CC + REGISTRO CC) ----------
+   Carga solo las acciones DOC abiertas (vencidas o en plazo) de P1 y P2 sobre listas de materiales,
+   hojas de ruta, versiones de fabricación y RMD. Mismo criterio que scripts/generar_doc_pendientes.py. */
+const DOC_CATS = {
+  LM:  /LISTAS? DE (MATERIAL|ACONDICIONADO|ENVASE|FABRICACION)|\bLMAT|\bLMS?\b|\bBOM\b/,
+  HR:  /HOJAS? DE RUTA|\bHRS?\b|\bRECETA/,
+  VF:  /VERSION(ES)? DE (FABRICACION|PRODUCCION)|\bVFAB|\bVFS?\b/,
+  RMD: /REGISTROS? (MAESTROS? )?DE MANUFACTURA|\bRMDS?\b|BATCH RECORD/,
+};
+const DOC_ABIERTOS = ['ABIERTO VENCIDO','ABIERTO EN PLAZO'];
+const tipoDoc = desc => { const t = norm(desc); return Object.keys(DOC_CATS).filter(k => DOC_CATS[k].test(t)).join(' + '); };
+const ccBase = c => { const m = /(\d{2})\s*-\s*(\d{3})\s*-?\s*CC/.exec(norm(c)); return m ? `${m[1]}-${m[2]}-CC` : null; };
+function sheetRows(ws){
+  return XLSX.utils.sheet_to_json(ws, {header:1, raw:true, defval:null, blankrows:false})
+    .map(r => r.map(v => typeof v==='string' ? v.replace(/\r/g,'') : v));
+}
+function headerIndex(rows, need){
+  const hi = rows.findIndex(r => r.some(v => norm(v)===need));
+  if (hi<0) return null;
+  return {hi, H: rows[hi].map(v => norm(v))};
+}
+function parseRegistroCC(wb){
+  const acc = sheetRows(wb.Sheets['ACCIONES CC']), reg = sheetRows(wb.Sheets['REGISTRO CC']);
+  const A = headerIndex(acc, 'CODIGO CC'), R = headerIndex(reg, 'CODIGO CC');
+  if (!A || !R) throw new Error('No se encontró el encabezado “CÓDIGO CC” en ACCIONES CC o REGISTRO CC.');
+  const ai = n => A.H.indexOf(n), ri = n => R.H.indexOf(n);
+  const c = { pg:ai('PLANTA EN GESTION'), cod:ai('CODIGO CC'), num:A.H.findIndex(h=>h.startsWith('N') && h.includes('ACCION') && !h.includes('DESCRIP') && !h.includes('STATUS')),
+    desc:A.H.findIndex(h=>h.startsWith('DESCRIPCION')), resp:ai('RESPONSABLE'), area:ai('AREAS INVOLUCRADAS'), sinesp:ai('SIN ESPACIOS'),
+    fecha:ai('FECHA'), nueva:ai('NUEVA FECHA'), status:ai('STATUS DE ACCIONES'), analista:ai('ANALISTA'), obs:ai('OBSERVACION') };
+  const r = { cod:ri('CODIGO CC'), secc:ri('SECCION DONDE APLICA EL CAMBIO'), estado:ri('ESTADO') };
+  const falta = [...Object.entries(c), ...Object.entries(r)].filter(([,v]) => v<0).map(([k]) => k);
+  if (falta.length) throw new Error('Faltan columnas en el Registro de CC: '+falta.join(', '));
+  const byKey = new Map(), byBase = new Map();
+  const regRows = reg.slice(R.hi+1).filter(x => x[r.cod]);
+  regRows.forEach(x => { const k = norm(x[r.cod]); if (!byKey.has(k)) byKey.set(k, x); });
+  [...regRows].sort((x,y) => norm(x[r.cod]).includes('ADENDA') - norm(y[r.cod]).includes('ADENDA'))
+    .forEach(x => { const b = ccBase(x[r.cod]); if (b && !byBase.has(b)) byBase.set(b, x); });
+  const iso = v => { if (typeof v!=='number') return ''; const d = XLSX.SSF.parse_date_code(v); return d ? `${d.y}-${String(d.m).padStart(2,'0')}-${String(d.d).padStart(2,'0')}` : ''; };
+  const dmy = s => s ? s.split('-').reverse().join('/') : '';
+  const out = [];
+  for (const x of acc.slice(A.hi+1)){
+    if (!x[c.cod] || clean(x[c.sinesp])!=='DOC') continue;
+    const status = clean(x[c.status]).toUpperCase(), pg = clean(x[c.pg]).toUpperCase();
+    if (!DOC_ABIERTOS.includes(status) || !['P1','P2'].includes(pg)) continue;
+    const tipo = tipoDoc(x[c.desc]);
+    if (!tipo) continue;
+    const rg = byKey.get(norm(x[c.cod])) || byBase.get(ccBase(x[c.cod]));
+    const f0 = iso(x[c.fecha]), f1 = iso(x[c.nueva]);
+    const obs = [clean(x[c.obs]), f0 && f1 ? `Fecha original ${dmy(f0)}, reprogramada al ${dmy(f1)}` : ''].filter(Boolean).join(' · ');
+    const num = typeof x[c.num]==='number' ? String(Math.trunc(x[c.num])) : clean(x[c.num]);
+    out.push({ codigo_cc: clean(x[c.cod]).replace(/\s+/g,' '), num_accion: num, descripcion: clean(x[c.desc]),
+      responsable: clean(x[c.resp]), area: clean(x[c.area]) || 'DOC', fecha: f1 || f0, status_acciones: status,
+      status: rg ? clean(rg[r.estado]) : '', comentario: obs, fecha_evidencia_ssuit: '',
+      tipo_doc: tipo, analista: clean(x[c.analista]),
+      _init: { planta: pg==='P1' ? 1 : 2, seccion: rg ? clean(rg[r.secc]) || null : null } });
+  }
+  return out;
+}
+
 /* ---------- Importación del Excel de controles de cambio ---------- */
 function parseCC(ab){
   const wb = XLSX.read(ab, {type:'array'});
+  if (wb.Sheets['ACCIONES CC'] && wb.Sheets['REGISTRO CC']) return parseRegistroCC(wb);
   const ws = wb.Sheets[wb.SheetNames[0]];
   const rg = XLSX.utils.decode_range(ws['!ref']);
   const grid = [];
@@ -303,9 +366,17 @@ async function importBuffer(ab, sourceName, silent){
     if (!rows.length) throw new Error('El archivo no tiene acciones.');
     // Mismo código + acción repetido en el Excel: se conserva la primera fila
     const seen = new Set(), uniq = rows.filter(r=>{ const k=r.codigo_cc+'|'+r.num_accion; if(seen.has(k)) return false; seen.add(k); return true; });
-    const payload = uniq.map(r => { const o={activo:true}; DATA_COLS.forEach(k=>o[k]= r[k]==='' ? null : r[k]); return o; });
     const before = new Set(acciones.map(a=>a.codigo_cc+'|'+a.num_accion));
-    const saved = await DB.upsertAcciones(payload);
+    // Columnas del Excel; tipo_doc/analista solo vienen del Registro de CC completo.
+    // planta y sección (_init) se fijan solo en acciones nuevas: no se pisa lo editado en la app.
+    const cols = [...DATA_COLS, ...EXTRA_COLS.filter(k => uniq.some(r => k in r))];
+    const toRow = r => { const o={activo:true}; cols.forEach(k=>o[k]= r[k]==null || r[k]==='' ? null : r[k]); return o; };
+    const isNew = r => !before.has(r.codigo_cc+'|'+r.num_accion);
+    const nuevas = uniq.filter(r => isNew(r) && r._init), resto = uniq.filter(r => !(isNew(r) && r._init));
+    const saved = [
+      ...(resto.length ? await DB.upsertAcciones(resto.map(toRow)) : []),
+      ...(nuevas.length ? await DB.upsertAcciones(nuevas.map(r => ({...toRow(r), ...r._init}))) : []),
+    ];
     const keys = new Set(saved.map(s=>s.codigo_cc+'|'+s.num_accion));
     const gone = acciones.filter(a => a.activo!==false && !keys.has(a.codigo_cc+'|'+a.num_accion)).map(a=>a.id);
     await DB.setInactive(gone);
