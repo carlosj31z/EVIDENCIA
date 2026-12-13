@@ -27,7 +27,7 @@ const BUCKET = CFG.BUCKET || 'evidencias';
 const sb = (CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase) ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY) : null;
 const blobCache = new Map(); // path -> Blob
 const DATA_COLS = ['codigo_cc','num_accion','descripcion','responsable','area','fecha','status_acciones','status','comentario','fecha_evidencia_ssuit'];
-const EXTRA_COLS = ['tipo_doc','analista'];
+const EXTRA_COLS = ['tipo_doc','analista','seccion'];
 
 const Cloud = {
   async loadAll(){
@@ -292,8 +292,8 @@ function parseRegistroCC(wb){
     out.push({ codigo_cc: clean(x[c.cod]).replace(/\s+/g,' '), num_accion: num, descripcion: clean(x[c.desc]),
       responsable: clean(x[c.resp]), area: clean(x[c.area]) || 'DOC', fecha: f1 || f0, status_acciones: status,
       status: rg ? clean(rg[r.estado]) : '', comentario: obs, fecha_evidencia_ssuit: '',
-      tipo_doc: tipo, analista: clean(x[c.analista]),
-      _init: { planta: pg==='P1' ? 1 : 2, seccion: rg ? clean(rg[r.secc]) || null : null } });
+      tipo_doc: tipo, analista: clean(x[c.analista]), seccion: 'DOC',   // sección del formato: siempre DOC
+      _init: { planta: pg==='P1' ? 1 : 2 } });
   }
   return out;
 }
@@ -366,7 +366,7 @@ async function importBuffer(ab, sourceName, silent){
     const seen = new Set(), uniq = rows.filter(r=>{ const k=r.codigo_cc+'|'+r.num_accion; if(seen.has(k)) return false; seen.add(k); return true; });
     const before = new Set(acciones.map(a=>a.codigo_cc+'|'+a.num_accion));
     // Columnas del Excel; tipo_doc/analista solo vienen del Registro de CC completo.
-    // planta y sección (_init) se fijan solo en acciones nuevas: no se pisa lo editado en la app.
+    // planta (_init) se fija solo en acciones nuevas: no se pisa lo editado en la app.
     const cols = [...DATA_COLS, ...EXTRA_COLS.filter(k => uniq.some(r => k in r))];
     const toRow = r => { const o={activo:true}; cols.forEach(k=>o[k]= r[k]==null || r[k]==='' ? null : r[k]); return o; };
     const isNew = r => !before.has(r.codigo_cc+'|'+r.num_accion);

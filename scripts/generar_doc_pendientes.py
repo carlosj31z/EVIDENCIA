@@ -139,7 +139,8 @@ def build(acc, reg):
             "planta": 1 if pg == "P1" else 2,
             "planta_gestion": pg,
             "planta_origen": clean(r[A_PLANTA]),
-            "seccion": clean(rg[R_SECCION]) if rg else "",
+            "seccion": "DOC",                         # sección del formato FASC-205: siempre DOC
+            "seccion_cc": clean(rg[R_SECCION]) if rg else "",   # sección donde aplica el cambio (REGISTRO CC)
             "prioridad": clean(rg[R_PRIORIDAD]) if rg else "",
             "cc_encontrado": bool(rg),
         }
@@ -278,7 +279,7 @@ def write_report(items, fuera, dups, src, out):
     notas = [
         "Criterio: ACCIONES CC con «SIN ESPACIOS» = DOC, STATUS DE ACCIONES abierto (vencido o en plazo) y PLANTA EN GESTIÓN P1/P2.",
         "Tipo según la descripción: LM (lista de materiales, LMat, lista de acondicionado), HR (hoja de ruta o receta SAP), VF (versión de fabricación, VFab), RMD (registro de manufactura); el resto, Otro.",
-        "Sección y estado del CC se toman de REGISTRO CC (cruce por código del CC; las adendas se cruzan con su código base si no tienen fila propia).",
+        "La sección del formato FASC-205 es siempre DOC. La sección donde aplica el cambio y el estado del CC se toman de REGISTRO CC (cruce por código del CC; las adendas se cruzan con su código base si no tienen fila propia).",
         "El status vencido/en plazo es el que trae el Excel (calculado al guardarlo).",
     ]
     if dups:
@@ -300,11 +301,11 @@ def write_report(items, fuera, dups, src, out):
             dias = (hoy - it["fecha"]).days if it["fecha"] else None
             out.append([it["planta_gestion"], it["status_acciones"], it["tipo_doc"], it["codigo_cc"], it["num_accion"],
                         it["descripcion"], it["responsable"], it["analista"], it["fecha_original"], it["nueva_fecha"],
-                        dias if dias and dias > 0 else None, it["seccion"], it["status"], it["prioridad"], it["comentario"]])
+                        dias if dias and dias > 0 else None, it["seccion_cc"], it["status"], it["prioridad"], it["comentario"]])
         return out
 
     hdr = ["Planta", "Status", "Tipo doc.", "Código CC", "N° acción", "Descripción de la acción", "Responsable",
-           "Analista", "Fecha", "Nueva fecha", "Días de atraso", "Sección (REG CC)", "Estado CC", "Prioridad", "Observación"]
+           "Analista", "Fecha", "Nueva fecha", "Días de atraso", "Sección del CC (REG CC)", "Estado CC", "Prioridad", "Observación"]
     wid = [7, 17, 13, 20, 8, 70, 18, 14, 11, 11, 9, 14, 13, 10, 40]
     ws2 = wb.create_sheet("Acciones DOC abiertas")
     sheet_table(ws2, hdr, rows_of(items), wid)
